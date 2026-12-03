@@ -9,7 +9,6 @@ position and remaining battery. Q has shape (n, n, b_max + 1, 4).
 A true terminal state contributes no bootstrap term; a time-limit truncation does (it is not a real end of the task).
 """
 from dataclasses import dataclass
-
 import numpy as np
 
 
@@ -25,14 +24,14 @@ class QConfig:
 
 
 def state_of(env):
-    """Tabular state from a RoverEnv (position + battery; the map is fixed)."""
+    # Tabular state from the enviornment (position + battery; the map is fixed)
     return env.pos[0], env.pos[1], int(env.battery)
 
 
 class QTableAgent:
     def __init__(self, n: int, b_max: int, cfg: QConfig, n_actions: int = 4, seed: int = 0):
         self.cfg, self.n_actions = cfg, n_actions
-        self.Q = np.full((n, n, b_max + 1, n_actions), cfg.q_init, dtype=np.float64)
+        self.Q = np.full((n, n, b_max + 1, n_actions), cfg.q_init, dtype=np.float64) # create Q-table with shape (n, n, b_max + 1, n_actions) for indexing
         self.rng = np.random.default_rng(seed)
 
     def epsilon(self, episode: int, episodes: int) -> float:
@@ -44,6 +43,7 @@ class QTableAgent:
         q = self.Q[s]
         return int(self.rng.choice(np.flatnonzero(q == q.max())))  # random tie-break (matters while the table is empty)
 
+    # convert the enviornment into a table state
     def act(self, s, eps: float) -> int:
         if self.rng.random() < eps:
             return int(self.rng.integers(self.n_actions))

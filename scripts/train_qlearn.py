@@ -7,13 +7,13 @@ to PPO/DQN, which are evaluated on unseen random maps.
 """
 import argparse
 import json
-from pathlib import Path
-
 import numpy as np
+import matplotlib.pyplot as plt
 
+from pathlib import Path
 from rover.env import RoverEnv
 from rover.qlearn import QConfig, QTableAgent, state_of
-
+from rover.plotenv import plot_map
 
 def fixed_map(map_seed: int, **env_kw) -> np.ndarray:
     env = RoverEnv(**env_kw)
@@ -35,6 +35,25 @@ def evaluate_fixed(agent: QTableAgent, grid: np.ndarray, episodes: int = 200, se
     return {"success": outcomes.count("success") / n, "crater": outcomes.count("crater") / n,
             "battery": outcomes.count("battery") / n, "timeout": outcomes.count("timeout") / n,
             "mean_steps": float(np.mean(steps)), "mean_return": float(np.mean(returns))}
+
+
+
+def greedy_episode(agent,grid,seed, **env_kw): # run a single greedy episode on the fixed map, return the trajectory and total reward
+    env = RoverEnv(fixed_map=grid, **env_kw)
+    env.reset(seed=seed)
+    terminated, truncated, total_rwd = False, False, 0.0
+    trajectory = [env.pos]
+    while not (terminated or truncated):
+        state = state_of(env)
+        action = agent.greedy(state)
+        _, rwd, terminated, truncated, info = env.step(action)
+        total_rwd += rwd
+        trajectory.append(env.pos)
+
+    return env, trajectory, info, total_rwd
+
+
+
 
 
 def main():
@@ -59,6 +78,11 @@ def main():
     env_kw = dict(p_slip=a.p_slip, b0=a.b0, size=a.size)
     grid = fixed_map(a.map_seed, **env_kw)
     env = RoverEnv(fixed_map=grid, **env_kw)
+
+    env.reset(seed=a.map_seed)  
+    print("Start:", env.start)
+    print("Goal:", env.goal)
+
     agent = QTableAgent(a.size, env.b_max, QConfig(alpha=a.alpha, gamma=a.gamma, eps_end=a.eps_end,
                                                    eps_decay_frac=a.eps_decay_frac, q_init=a.q_init, sarsa=a.sarsa),
                         seed=a.seed)
@@ -86,6 +110,20 @@ def main():
             (out / "log.json").write_text(json.dumps(log, indent=1))
             np.save(out / "qtable.npy", agent.Q)
 
+    eval_env, trajectory, info, total_rwd = greedy_episode(agent, grid, seed=0, **env_kw)
+    print("Greedy evaluation outcome:", info["outcome"])
+    print("Greedy evaluation return:", total_rwd)
+    print("Greedy trajectory:", trajectory)
+
+
+    plot_map(eval_env, trajectory=trajectory)
+
+    plt.title("Greedy Q-Learning Policy")
+    plt.title(f"Random Policy - Episode {episode + 1}, Steps: {len(result['trajectory'])}")
+    plt.show()
+
 
 if __name__ == "__main__":
     main()
+
+# python -m scripts.train_qlearn --episodes 20000 --eval-every 1000 --eval-episodes 200 --p-slip 0.20 --seed 30 --map-seed 7
