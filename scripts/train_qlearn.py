@@ -18,11 +18,12 @@ from rover.plotenv import plot_map
 def fixed_map(map_seed: int, **env_kw) -> np.ndarray:
     env = RoverEnv(**env_kw)
     env.reset(seed=map_seed)
-    return env.grid.copy()
+    return env.grid.copy(), env.start, env.goal
 
 
-def evaluate_fixed(agent: QTableAgent, grid: np.ndarray, episodes: int = 200, seed: int = 20_000, **env_kw) -> dict:
-    env = RoverEnv(fixed_map=grid, **env_kw)
+def evaluate_fixed(agent: QTableAgent, grid: np.ndarray, episodes: int = 200, seed: int = 20_000, 
+                   start: tuple = None, goal: tuple = None, **env_kw) -> dict:
+    env = RoverEnv(fixed_map=grid, fixed_start=start, fixed_goal=goal, **env_kw)
     outcomes, steps, returns = [], [], []
     for e in range(episodes):
         env.reset(seed=seed + e)
@@ -38,8 +39,8 @@ def evaluate_fixed(agent: QTableAgent, grid: np.ndarray, episodes: int = 200, se
 
 
 
-def greedy_episode(agent,grid,seed, **env_kw): # run a single greedy episode on the fixed map, return the trajectory and total reward
-    env = RoverEnv(fixed_map=grid, **env_kw)
+def greedy_episode(agent,grid,start,goal,seed, **env_kw): # run a single greedy episode on the fixed map, return the trajectory and total reward
+    env = RoverEnv(fixed_map=grid, fixed_start=start, fixed_goal=goal, **env_kw)
     env.reset(seed=seed)
     terminated, truncated, total_rwd = False, False, 0.0
     trajectory = [env.pos]
@@ -51,9 +52,6 @@ def greedy_episode(agent,grid,seed, **env_kw): # run a single greedy episode on 
         trajectory.append(env.pos)
 
     return env, trajectory, info, total_rwd
-
-
-
 
 
 def main():
@@ -76,8 +74,8 @@ def main():
     a = p.parse_args()
 
     env_kw = dict(p_slip=a.p_slip, b0=a.b0, size=a.size)
-    grid = fixed_map(a.map_seed, **env_kw)
-    env = RoverEnv(fixed_map=grid, **env_kw)
+    grid, start, goal = fixed_map(a.map_seed, **env_kw)
+    env = RoverEnv(fixed_map=grid, fixed_start=start, fixed_goal=goal, **env_kw)
 
     env.reset(seed=a.map_seed)  
     print("Start:", env.start)
@@ -103,14 +101,14 @@ def main():
             s, act, ret, done, steps = s2, act2, ret + r, term or trunc, steps + 1
         ep_returns.append(ret)
         if ep % a.eval_every == 0 or ep == a.episodes:
-            m = evaluate_fixed(agent, grid, a.eval_episodes, **env_kw)
+            m = evaluate_fixed(agent, grid, episodes=a.eval_episodes, start=start, goal=goal, **env_kw)
             m.update(episode=ep, steps=steps, train_return=float(np.mean(ep_returns[-a.eval_every:])), eps=round(eps, 4))
             log.append(m)
             print(json.dumps(m))
             (out / "log.json").write_text(json.dumps(log, indent=1))
             np.save(out / "qtable.npy", agent.Q)
 
-    eval_env, trajectory, info, total_rwd = greedy_episode(agent, grid, seed=0, **env_kw)
+    eval_env, trajectory, info, total_rwd = greedy_episode(agent, grid, start=start, goal=goal, seed=0, **env_kw)
     print("Greedy evaluation outcome:", info["outcome"])
     print("Greedy evaluation return:", total_rwd)
     print("Greedy trajectory:", trajectory)
@@ -118,8 +116,7 @@ def main():
 
     plot_map(eval_env, trajectory=trajectory)
 
-    plt.title("Greedy Q-Learning Policy")
-    plt.title(f"Random Policy - Episode {episode + 1}, Steps: {len(result['trajectory'])}")
+    plt.title(f"Greedy Q-Learning Policy | " f"{info['outcome']} | " f"Steps: {len(trajectory) - 1}")
     plt.show()
 
 

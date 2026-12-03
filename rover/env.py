@@ -12,10 +12,12 @@ PERPENDICULAR = {0: (2, 3), 1: (2, 3), 2: (0, 1), 3: (0, 1)}
 class RoverEnv(gym.Env):
     metadata = {"render_modes": ["ansi"]}
 
-    def __init__(self, fixed_map: np.ndarray | None = None, size: int = 10, p_slip: float = 0.30,
-                 b0: int = 15, b_max: int = 20, max_steps: int = 100, map_kwargs: dict | None = None):
+    def __init__(self, fixed_map=None, fixed_start=None, fixed_goal=None, size=10, p_slip=0.30, b0=15, b_max=20, 
+                 max_steps=100, map_kwargs=None):
         self.n, self.p_slip, self.b0, self.b_max, self.max_steps = size, p_slip, b0, b_max, max_steps
         self.fixed_map = None if fixed_map is None else np.asarray(fixed_map, dtype=np.int8)
+        self.fixed_start = fixed_start
+        self.fixed_goal = fixed_goal
         self.map_kwargs = dict(map_kwargs or {}, n=size, b0=b0, b_max=b_max)
         self.action_space = spaces.Discrete(4)
         # flat: terrain one-hot (6*n*n) + agent one-hot (n*n) + battery/b_max
@@ -32,9 +34,12 @@ class RoverEnv(gym.Env):
         super().reset(seed=seed)
         if self.fixed_map is not None:
             self.grid = self.fixed_map.copy()
-            self.start = START
-            goal_pos = np.argwhere(self.grid == GOAL)[0]
-            self.goal = tuple(int(value) for value in goal_pos)
+            self.start = self.fixed_start if self.fixed_start is not None else START
+            if self.fixed_goal is not None:
+                self.goal = self.fixed_goal
+            else:
+                goal_pos = np.argwhere(self.grid == GOAL)[0]
+                self.goal = tuple(int(value) for value in goal_pos)
         else:
             self.grid, self.start, self.goal = generate_map(self.np_random, **self.map_kwargs,)
 

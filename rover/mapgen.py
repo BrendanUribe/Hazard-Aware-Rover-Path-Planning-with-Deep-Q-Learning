@@ -44,13 +44,26 @@ def is_feasible(grid: np.ndarray, start: tuple[int,int], goal: tuple[int,int], b
 
 
 def generate_map(rng: np.random.Generator, n: int = 10, p_gravel: float = 0.15, p_boulder: float = 0.08,
-                 p_crater: float = 0.06, b0: int = 15, b_max: int = 20, max_tries: int = 1000) -> np.ndarray:
+                 p_crater: float = 0.06, b0: int = 15, b_max: int = 20, max_tries: int = 1000) -> tuple[np.ndarray, tuple[int,int], tuple[int,int]]:
     """Sample an n x n map, various start and goal pos, one charger is placed."""
+    
+    probabilities = [p_gravel, p_boulder, p_crater] # check that probabilities are valid for demo selection
+    if any(p < 0 or p > 1 for p in probabilities):
+        raise ValueError("Terrain probabilities must be between 0 and 1.")
+    if sum(probabilities) > 1:
+        raise ValueError(
+            "p_gravel + p_boulder + p_crater cannot exceed 1.0."
+        )
+    p_normal = 1 - sum(probabilities)
+
     for _ in range(max_tries):
         grid = rng.choice([NORMAL, GRAVEL, BOULDER, CRATER], size=(n, n),
-                          p=[1 - p_gravel - p_boulder - p_crater, p_gravel, p_boulder, p_crater])
+                          p=[p_normal, p_gravel, p_boulder, p_crater])
         # select a valid random start cell
         valid_start = [(x,y) for x in range(n) for y in range(n) if grid[x,y] in (NORMAL,GRAVEL)]
+        
+        if len(valid_start) < 2:  # need at least two valid cells for start and goal
+            continue
         start = valid_start[rng.integers(len(valid_start))]
 
         # select valid goal (not same as start)
