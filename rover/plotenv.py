@@ -8,7 +8,7 @@ def plot_map(env, trajectory=None, ax=None):
     labels = {
     BOULDER: "X",
     CRATER: "XX",
-    CHARGER: "CHARGER",
+    CHARGER: "CHGR",
     GOAL: "GOAL",
     # START: "S",
     }
@@ -34,6 +34,7 @@ def plot_map(env, trajectory=None, ax=None):
         fig, ax = plt.subplots(figsize=(8, 8))
     ax.set_xlim(-0.5, n - 0.5)
     ax.set_ylim(n - 0.5, -0.5)
+    ax.set_aspect("equal", adjustable="box")
 
     ax.set_xticks(range(n), labels=range(0, n))
     ax.set_yticks(range(n), labels=range(0, n))
