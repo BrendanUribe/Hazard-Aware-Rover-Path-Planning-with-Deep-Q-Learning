@@ -41,7 +41,7 @@ if st.button("Generate Map"):
             map_seed = selected_seed
         try:
             env.reset(seed=map_seed)
-            figure, axis = plt.subplots(figsize=(5.5,4))
+            figure, axis = plt.subplots(figsize=(6.5,5))
             plot_map(env, ax=axis)
             st.pyplot(figure, use_container_width=False)
             plt.close(figure)

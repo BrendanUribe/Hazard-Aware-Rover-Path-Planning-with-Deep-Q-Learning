@@ -8,7 +8,7 @@ def plot_map(env, trajectory=None, ax=None):
     labels = {
     BOULDER: "X",
     CRATER: "XX",
-    CHARGER: "CHGR",
+    CHARGER: "⚡",
     GOAL: "GOAL",
     # START: "S",
     }

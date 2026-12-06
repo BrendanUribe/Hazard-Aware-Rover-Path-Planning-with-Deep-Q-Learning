@@ -1,6 +1,5 @@
 """Random terrain generation with a feasibility guarantee."""
 from collections import deque
-
 import numpy as np
 
 NORMAL, GRAVEL, BOULDER, CRATER, CHARGER, GOAL = range(6)
