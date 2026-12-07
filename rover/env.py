@@ -18,7 +18,12 @@ class RoverEnv(gym.Env):
         self.fixed_map = None if fixed_map is None else np.asarray(fixed_map, dtype=np.int8)
         self.fixed_start = fixed_start
         self.fixed_goal = fixed_goal
-        self.map_kwargs = dict(map_kwargs or {}, n=size, b0=b0, b_max=b_max)
+        # self.map_kwargs = dict(map_kwargs or {}, n=size, b0=b0, b_max=b_max)
+        if callable(map_kwargs):
+            self.map_kwargs = map_kwargs
+        else:
+            self.map_kwargs = dict(map_kwargs or {},n=size,b0=b0,b_max=b_max)
+
         self.action_space = spaces.Discrete(4)
         # flat: terrain one-hot (6*n*n) + agent one-hot (n*n) + battery/b_max
         self.obs_dim = (N_TERRAIN + 1) * size * size + 1
@@ -41,7 +46,14 @@ class RoverEnv(gym.Env):
                 goal_pos = np.argwhere(self.grid == GOAL)[0]
                 self.goal = tuple(int(value) for value in goal_pos)
         else:
-            self.grid, self.start, self.goal = generate_map(self.np_random, **self.map_kwargs,)
+            if callable(self.map_kwargs):
+                current_map_kwargs = self.map_kwargs(self.np_random)
+            else:
+                current_map_kwargs = self.map_kwargs
+
+            self.grid, self.start, self.goal = generate_map(self.np_random,**current_map_kwargs)
+           #self.grid, self.start, self.goal = generate_map(self.np_random, **self.map_kwargs,)
+
 
         self.pos = self.start
         self.battery = self.b0

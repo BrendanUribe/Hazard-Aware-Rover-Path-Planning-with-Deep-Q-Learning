@@ -15,6 +15,16 @@ from rover.evaluate import evaluate
 from rover.ppo import PPOAgent, PPOConfig, compute_gae
 
 
+def sample_map_kwargs(rng, size, b0):
+    """Generate varied terrain settings for PPO training."""
+    while True:
+        p_gravel = rng.uniform(0.02, 0.15)
+        p_boulder = rng.uniform(0.01, 0.08)
+        p_crater = rng.uniform(0.01, 0.05)
+
+        if p_gravel + p_boulder + p_crater <= 0.30:
+            return {"n": size,"b0": b0,"p_gravel": float(p_gravel),"p_boulder": float(p_boulder),"p_crater": float(p_crater)}
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--iterations", type=int, default=500)
@@ -46,7 +56,9 @@ def main():
     cfg = PPOConfig(n_envs=a.n_envs, n_steps=a.n_steps, batch_size=a.batch_size, n_epochs=a.epochs, lr=a.lr,
                     clip_eps=a.clip, gamma=a.gamma, gae_lambda=a.gae_lambda, ent_coef=a.ent_coef,
                     hidden=a.hidden, target_kl=a.target_kl if a.target_kl > 0 else None)
-    envs = [RoverEnv(**env_kw) for _ in range(cfg.n_envs)]
+    # envs = [RoverEnv(**env_kw) for _ in range(cfg.n_envs)]
+    envs = [RoverEnv(**env_kw,map_kwargs=lambda rng: sample_map_kwargs(rng,size=env_kw["size"],b0=env_kw["b0"])) for _ in range(cfg.n_envs)]
+
     agent = PPOAgent(envs[0].obs_dim, cfg)
     out = Path(a.out) / f"ppo_seed{a.seed}"; out.mkdir(parents=True, exist_ok=True)
     (out / "config.json").write_text(json.dumps(vars(a), indent=1))

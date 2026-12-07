@@ -1,9 +1,12 @@
 import matplotlib.pyplot as plt
 import streamlit as st
 import numpy as np
-
+import torch
+import time
+from pathlib import Path
 from rover.env import RoverEnv
 from rover.plotenv import plot_map
+from rover.ppo import PPOAgent, PPOConfig
 
 st.set_page_config(page_title="Lunar Rover Demo", layout="wide")
 st.title("Hazard-Aware Lunar Rover")
@@ -31,6 +34,11 @@ total_percent = gravel_percent + boulder_percent + crater_percent
 if total_percent > 100:
     st.error("Gravel, boulder, and crater probabilities cannot exceed 100%.")
 
+policy_name = st.selectbox("Select policy",["Random","PPO"])
+# time placeholders for animation 
+map_placeholder = st.empty()
+status_placeholder = st.empty()
+
 if st.button("Generate Map"):
     if total_percent <= 100:
         map_kwargs = {"p_gravel": gravel_percent / 100,"p_boulder": boulder_percent / 100,"p_crater": crater_percent / 100}
@@ -40,15 +48,39 @@ if st.button("Generate Map"):
         else:
             map_seed = selected_seed
         try:
-            env.reset(seed=map_seed)
+            obs,_ = env.reset(seed=map_seed)
+            trajectory = [env.pos]
+            total_return, terminated, truncated = 0.0, False, False
+            step_number = 0
+
+            if policy_name == "PPO": # Policy slector block
+                model_path = Path("runs/ppo_500k/ppo_seed0/model.pt") # changed path based on saved training
+                if not model_path.exists():
+                    st.error(f"Model not found: {model_path}")
+                    st.stop()
+                agent = PPOAgent(env.obs_dim,PPOConfig())
+                agent.ac.load_state_dict(torch.load(model_path, map_location="cpu"))
+                agent.ac.eval()
+
+                while not (terminated or truncated):
+                    action = agent.act(obs, eps=0.0)
+                    obs, reward, terminated, truncated, info = env.step(action)
+                    total_return += reward
+                    trajectory.append(env.pos)
+                    step_number += 1
             figure, axis = plt.subplots(figsize=(6.5,5))
-            plot_map(env, ax=axis)
-            st.pyplot(figure, use_container_width=False)
+            plot_map(env, trajectory=trajectory, ax=axis)
+            axis.set_title(f"PPO | {info['outcome']} | "f"Steps: {len(trajectory) - 1}")
+            map_placeholder.pyplot(figure, use_container_width=False)
+            status_placeholder.write(f"Action: {action} | "f"Reward: {reward} | "f"Position: {env.pos}")
+
             plt.close(figure)
-            st.success("Map generated successfully.")
-            st.write(f"Start position: {env.start}")
-            st.write(f"Goal position: {env.goal}")
-            st.write(f"Map seed: {map_seed}")
-            st.write(f"Total terrain probability: {total_percent}%")
+            time.sleep(1)  # Pause to allow the plot to render
+            st.success(
+                f"Outcome: {info['outcome']} | "
+                f"Return: {total_return} | "
+                f"Steps: {step_number}"
+            )       
+
         except RuntimeError as error:
             st.error(f"Could not generate a feasible map: {error}")
