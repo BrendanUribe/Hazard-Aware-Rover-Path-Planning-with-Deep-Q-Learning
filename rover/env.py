@@ -35,39 +35,65 @@ class RoverEnv(gym.Env):
         agent[self.pos] = 1.0
         return np.concatenate([terrain.ravel(), agent.ravel(), [self.battery / self.b_max]]).astype(np.float32)
 
+    def valid_actions(self):
+        valid = np.ones(4, dtype=bool)
+        x, y = self.pos
+        for action, (dx, dy) in enumerate(ACTIONS):
+            nx, ny = x + dx, y + dy
+            # Do not allow actions outside the map
+            if not (0 <= nx < self.n and 0 <= ny < self.n):
+                valid[action] = False
+            # Do not allow movement into boulders
+            elif self.grid[nx, ny] == BOULDER:
+                valid[action] = False
+        return valid
+
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
+
         if self.fixed_map is not None:
             self.grid = self.fixed_map.copy()
-            self.start = self.fixed_start if self.fixed_start is not None else START
+            self.start = (
+                self.fixed_start
+                if self.fixed_start is not None
+                else START
+            )
+
             if self.fixed_goal is not None:
                 self.goal = self.fixed_goal
             else:
                 goal_pos = np.argwhere(self.grid == GOAL)[0]
                 self.goal = tuple(int(value) for value in goal_pos)
+
         else:
             if callable(self.map_kwargs):
                 current_map_kwargs = self.map_kwargs(self.np_random)
             else:
                 current_map_kwargs = self.map_kwargs
 
-            self.grid, self.start, self.goal = generate_map(self.np_random,**current_map_kwargs)
-           #self.grid, self.start, self.goal = generate_map(self.np_random, **self.map_kwargs,)
-
+            self.grid, self.start, self.goal = generate_map(
+                self.np_random,
+                **current_map_kwargs,
+            )
 
         self.pos = self.start
+        self.visited = {self.pos}
         self.battery = self.b0
+        self.charger_rewarded = False
         self.t = 0
-        # self.grid = self.fixed_map.copy() if self.fixed_map is not None else generate_map(self.np_random, **self.map_kwargs)
-        # self.pos, self.battery, self.t = START, self.b0, 0
+
         return self._obs(), {}
 
     def step(self, action: int):
         self.t += 1
+        old_pos = self.pos
+        old_distance = (abs(self.pos[0] - self.goal[0])+ abs(self.pos[1] - self.goal[1]))
+
         a, cost, reward, slipped, outcome = int(action), 1, -1.0, False, None
         dx, dy = ACTIONS[a]
         nx, ny = self.pos[0] + dx, self.pos[1] + dy
         inb = 0 <= nx < self.n and 0 <= ny < self.n
+        blocked = False
         if inb and self.grid[nx, ny] == GRAVEL and self.np_random.random() < self.p_slip:
             slipped, cost = True, 3
             dx, dy = ACTIONS[PERPENDICULAR[a][self.np_random.integers(2)]]
@@ -75,10 +101,23 @@ class RoverEnv(gym.Env):
             inb = 0 <= nx < self.n and 0 <= ny < self.n
         if not inb:
             nx, ny = self.pos  # wall: stay put
+            reward += -5.0
+            blocked = True
         elif self.grid[nx, ny] == BOULDER:
             nx, ny = self.pos
-            reward += -15.0
+            reward += -25.0
+            blocked = True
+        
         self.pos = (nx, ny)
+        if self.pos in self.visited:
+            reward -= 0.4
+        else:
+            self.visited.add(self.pos)
+
+        new_distance = (abs(self.pos[0] - self.goal[0])+ abs(self.pos[1] - self.goal[1]))
+        
+        reward += 0.7 * (old_distance - new_distance) # Favor moving closer to the goal, penalize moving away from the goal
+        
         self.battery = max(self.battery - cost, 0)
         cell = self.grid[self.pos]
         terminated = False
@@ -89,10 +128,15 @@ class RoverEnv(gym.Env):
         else:
             if cell == CHARGER:
                 self.battery = self.b_max
+                if self.pos != old_pos and not self.charger_rewarded:
+                    reward += 10.0
+                    self.charger_rewarded = True # only give positive reward for the first visit to the charger
             if self.battery == 0:
                 reward, terminated, outcome = reward - 100.0, True, "battery"
         truncated = not terminated and self.t >= self.max_steps
-        return self._obs(), reward, terminated, truncated, {"outcome": outcome or ("timeout" if truncated else None), "slipped": slipped}
+        if truncated:
+            reward -= 25.0
+        return self._obs(), reward, terminated, truncated, {"outcome": outcome or ("timeout" if truncated else None), "slipped": slipped, "blocked": blocked}
 
     def render(self):
         sym = ".~#XCG"

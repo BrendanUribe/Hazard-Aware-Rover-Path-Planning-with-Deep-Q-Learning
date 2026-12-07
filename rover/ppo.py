@@ -71,63 +71,98 @@ class PPOAgent:
         self.ac = ActorCritic(obs_dim, n_actions, cfg.hidden).to(self.device)
         self.opt = torch.optim.Adam(self.ac.parameters(), lr=cfg.lr, eps=1e-5)
 
-    @torch.no_grad()
-    def act(self, obs: np.ndarray, eps: float = 0.0) -> int:
-        """Greedy action (argmax of the policy) -- matches the DQN agent's act(obs, eps=0.0) used by evaluate()."""
-        x = torch.as_tensor(obs, dtype=torch.float32, device=self.device).unsqueeze(0)
-        return int(self.ac.dist(x).probs.argmax(1))
+    def masked_dist(self, x, action_masks=None):
+        logits = self.ac.actor(x)
+
+        if action_masks is not None:
+            mask = torch.as_tensor(action_masks, dtype=torch.bool, device=self.device)
+            logits = logits.masked_fill(~mask, -1e9)
+
+        return Categorical(logits=logits)
 
     @torch.no_grad()
-    def sample(self, obs_batch: np.ndarray):
-        """Sample actions for a batch of observations; returns (actions, log_probs, values) as numpy."""
+    def act(self, obs: np.ndarray, eps: float = 0.0, action_mask=None) -> int:
+        x = torch.as_tensor(obs, dtype=torch.float32, device=self.device).unsqueeze(0)
+        distribution = self.masked_dist(x, action_mask)
+        return int(distribution.probs.argmax(dim=1).item())
+
+    @torch.no_grad()
+    def sample(self, obs_batch: np.ndarray, action_masks=None):
         x = torch.as_tensor(obs_batch, dtype=torch.float32, device=self.device)
-        d = self.ac.dist(x)
-        a = d.sample()
-        return a.cpu().numpy(), d.log_prob(a).cpu().numpy(), self.ac.value(x).cpu().numpy()
+        distribution = self.masked_dist(x, action_masks)
+        actions = distribution.sample()
+        log_probs = distribution.log_prob(actions)
+        values = self.ac.value(x)
+
+        return actions.cpu().numpy(), log_probs.cpu().numpy(), values.cpu().numpy()
 
     @torch.no_grad()
     def values(self, obs_batch: np.ndarray) -> np.ndarray:
-        return self.ac.value(torch.as_tensor(obs_batch, dtype=torch.float32, device=self.device)).cpu().numpy()
+        x = torch.as_tensor(obs_batch, dtype=torch.float32, device=self.device)
+        return self.ac.value(x).cpu().numpy()
 
-    def update(self, obs, actions, old_logp, adv_raw, returns) -> dict:
-        """Optimise on one fixed rollout. Inputs are flattened (M, ...) numpy arrays; old_logp, adv_raw and
-        returns (= adv_raw + V_old) stay fixed for all K epochs."""
-        c = self.cfg
-        dev = self.device
-        obs, actions = torch.as_tensor(obs, device=dev), torch.as_tensor(actions, device=dev)
-        old_logp, returns = torch.as_tensor(old_logp, device=dev), torch.as_tensor(returns, device=dev)
-        adv = torch.as_tensor(adv_raw, device=dev)
-        if c.normalize_adv:  # only for the actor weights; critic targets use the raw advantages
+    def update(self, obs, actions, old_logp, adv_raw, returns, action_masks=None) -> dict:
+        c, dev = self.cfg, self.device
+
+        obs = torch.as_tensor(obs, dtype=torch.float32, device=dev)
+        actions = torch.as_tensor(actions, dtype=torch.int64, device=dev)
+        old_logp = torch.as_tensor(old_logp, dtype=torch.float32, device=dev)
+        adv = torch.as_tensor(adv_raw, dtype=torch.float32, device=dev)
+        returns = torch.as_tensor(returns, dtype=torch.float32, device=dev)
+
+        if action_masks is not None:
+            action_masks = torch.as_tensor(action_masks, dtype=torch.bool, device=dev)
+
+        if c.normalize_adv:
             adv = (adv - adv.mean()) / (adv.std() + 1e-8)
 
         M = obs.shape[0]
-        stats = dict(policy_loss=[], value_loss=[], entropy=[], approx_kl=[], clip_frac=[])
+        stats = {"policy_loss": [], "value_loss": [], "entropy": [], "approx_kl": [], "clip_frac": []}
         stop = False
+
         for _ in range(c.n_epochs):
-            perm = torch.randperm(M, device=dev)
+            permutation = torch.randperm(M, device=dev)
+
             for i in range(0, M, c.batch_size):
-                idx = perm[i:i + c.batch_size]
-                d = self.ac.dist(obs[idx])
-                logp = d.log_prob(actions[idx])
+                idx = permutation[i:i + c.batch_size]
+                batch_masks = action_masks[idx] if action_masks is not None else None
+
+                distribution = self.masked_dist(obs[idx], batch_masks)
+                logp = distribution.log_prob(actions[idx])
                 ratio = torch.exp(logp - old_logp[idx])
-                a = adv[idx]
-                l_clip = torch.min(ratio * a, torch.clamp(ratio, 1 - c.clip_eps, 1 + c.clip_eps) * a).mean()
-                v_loss = ((self.ac.value(obs[idx]) - returns[idx]) ** 2).mean()
-                ent = d.entropy().mean()
-                loss = -l_clip + c.vf_coef * v_loss - c.ent_coef * ent
+                batch_adv = adv[idx]
+
+                clipped_ratio = torch.clamp(ratio, 1 - c.clip_eps, 1 + c.clip_eps)
+                clipped_objective = torch.min(ratio * batch_adv, clipped_ratio * batch_adv)
+                policy_loss = -clipped_objective.mean()
+
+                value_prediction = self.ac.value(obs[idx])
+                value_loss = ((value_prediction - returns[idx]) ** 2).mean()
+                entropy = distribution.entropy().mean()
+
+                loss = policy_loss + c.vf_coef * value_loss - c.ent_coef * entropy
+
                 self.opt.zero_grad()
                 loss.backward()
                 nn.utils.clip_grad_norm_(self.ac.parameters(), c.max_grad_norm)
                 self.opt.step()
+
                 with torch.no_grad():
-                    log_r = logp - old_logp[idx]
-                    kl = float(((ratio - 1) - log_r).mean())  # k3 approximate KL(old || new)
-                    stats["policy_loss"].append(float(-l_clip)); stats["value_loss"].append(float(v_loss))
-                    stats["entropy"].append(float(ent)); stats["approx_kl"].append(kl)
-                    stats["clip_frac"].append(float(((ratio - 1).abs() > c.clip_eps).float().mean()))
-                if c.target_kl is not None and kl > 1.5 * c.target_kl:
+                    log_ratio = logp - old_logp[idx]
+                    approx_kl = ((ratio - 1) - log_ratio).mean()
+                    clip_fraction = ((ratio - 1).abs() > c.clip_eps).float().mean()
+
+                    stats["policy_loss"].append(float(policy_loss))
+                    stats["value_loss"].append(float(value_loss))
+                    stats["entropy"].append(float(entropy))
+                    stats["approx_kl"].append(float(approx_kl))
+                    stats["clip_frac"].append(float(clip_fraction))
+
+                if c.target_kl is not None and approx_kl > 1.5 * c.target_kl:
                     stop = True
                     break
+
             if stop:
                 break
-        return {k: float(np.mean(v)) for k, v in stats.items()}
+
+        return {key: float(np.mean(values)) for key, values in stats.items()}

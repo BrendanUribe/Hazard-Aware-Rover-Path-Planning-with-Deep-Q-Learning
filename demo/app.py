@@ -54,7 +54,8 @@ if st.button("Generate Map"):
             step_number = 0
 
             if policy_name == "PPO": # Policy slector block
-                model_path = Path("runs/ppo_500k/ppo_seed0/model.pt") # changed path based on saved training
+                project_root = Path(__file__).resolve().parents[1]
+                model_path = project_root / "runs" / "ppo_wide_random_20m" / "ppo_seed0" / "best_model.pt" # changed path based on saved training
                 if not model_path.exists():
                     st.error(f"Model not found: {model_path}")
                     st.stop()
@@ -63,7 +64,7 @@ if st.button("Generate Map"):
                 agent.ac.eval()
 
                 while not (terminated or truncated):
-                    action = agent.act(obs, eps=0.0)
+                    action = agent.act(obs, eps=0.0, action_mask=env.valid_actions())
                     obs, reward, terminated, truncated, info = env.step(action)
                     total_return += reward
                     trajectory.append(env.pos)
