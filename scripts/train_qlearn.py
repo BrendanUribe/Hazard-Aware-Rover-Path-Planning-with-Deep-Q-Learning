@@ -12,6 +12,7 @@ import matplotlib.pyplot as plt
 
 from pathlib import Path
 from rover.env import RoverEnv
+from rover.mapgen import generate_map
 from rover.qlearn import QConfig, QTableAgent, state_of
 from rover.plotenv import plot_map
 
@@ -74,7 +75,9 @@ def main():
     a = p.parse_args()
 
     env_kw = dict(p_slip=a.p_slip, b0=a.b0, size=a.size)
-    grid, start, goal = fixed_map(a.map_seed, **env_kw)
+    # grid, start, goal = fixed_map(a.map_seed, **env_kw)
+    rng = np.random.default_rng(a.seed)
+    grid, start, goal = generate_map(rng,n=a.size,b0=a.b0,p_gravel=0.25,p_boulder=0.15,p_crater=0.12)
     env = RoverEnv(fixed_map=grid, fixed_start=start, fixed_goal=goal, **env_kw)
 
     env.reset(seed=a.map_seed)  
@@ -86,7 +89,8 @@ def main():
                         seed=a.seed)
     out = Path(a.out) / f"{'sarsa' if a.sarsa else 'qlearn'}_seed{a.seed}"; out.mkdir(parents=True, exist_ok=True)
     (out / "config.json").write_text(json.dumps(vars(a), indent=1))
-    np.save(out / "fixed_map.npy", grid)
+    np.savez(out / "fixed_map_data.npz",grid=grid,start=np.array(start),goal=np.array(goal))
+
     log, ep_returns, steps = [], [], 0
 
     for ep in range(1, a.episodes + 1):
