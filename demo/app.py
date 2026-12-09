@@ -7,34 +7,36 @@ from pathlib import Path
 from rover.env import RoverEnv
 from rover.plotenv import plot_map
 from rover.ppo import PPOAgent, PPOConfig
+from rover.dqn import DQNAgent, DQNConfig
+
 
 st.set_page_config(page_title="Lunar Rover Demo", layout="wide")
 st.title("Hazard-Aware Lunar Rover")
 st.write("Generate a lunar terrain map and inspect its hazards.")
 
-col1, col2 = st.columns(2)
+col1, col2, col3 = st.columns(3)
 
 with col1:
-    slip_percent = st.slider("Slip probability", 0, 100, 20)
     gravel_percent = st.slider("Gravel probability", 0, 60, 15)
-    boulder_percent = st.slider("Boulder probability", 0, 60, 8)
-
+    boulder_percent = st.slider("Boulder probability", 0, 30, 8)
+    policy_name = st.selectbox("Select policy",["Random","DQN","PPO"])
 with col2:
-    crater_percent = st.slider("Crater probability", 0, 60, 6)
+    crater_percent = st.slider("Crater probability", 0, 30, 6)
     battery = st.slider("Initial battery", 1, 20, 15)
-
     seed_mode = st.radio("Map seed mode",["Fixed seed", "Random seed"],horizontal=True)
     if seed_mode == "Fixed seed":
         selected_seed = st.number_input("Map seed",min_value=0,value=5,step=1)
     else:
         selected_seed = None
+with col3:
+    slip_percent = st.slider("Slip probability", 0, 100, 20)
 
 total_percent = gravel_percent + boulder_percent + crater_percent
 
 if total_percent > 100:
     st.error("Gravel, boulder, and crater probabilities cannot exceed 100%.")
 
-policy_name = st.selectbox("Select policy",["Random","PPO"])
+
 # time placeholders for animation 
 map_placeholder = st.empty()
 status_placeholder = st.empty()
@@ -53,9 +55,10 @@ if st.button("Generate Map"):
             total_return, terminated, truncated = 0.0, False, False
             step_number = 0
 
-            if policy_name == "PPO": # Policy slector block
-                project_root = Path(__file__).resolve().parents[1]
-                model_path = project_root / "runs" / "ppo_wide_random_20m" / "ppo_seed0" / "best_model.pt" # changed path based on saved training
+            # Policy slector block.
+            project_root = Path(__file__).resolve().parents[1]
+            if policy_name == "PPO":
+                model_path = project_root / "runs" / "ppo_wide_random_76m" / "ppo_seed0" / "best_model.pt" # changed path based on saved training
                 if not model_path.exists():
                     st.error(f"Model not found: {model_path}")
                     st.stop()
@@ -63,15 +66,32 @@ if st.button("Generate Map"):
                 agent.ac.load_state_dict(torch.load(model_path, map_location="cpu"))
                 agent.ac.eval()
 
-                while not (terminated or truncated):
+            elif policy_name == "DQN":
+                model_path = project_root / "runs" / "dqn_wide_random_50m" / "ddqn_seed0" / "best_model.pt" # changed path based on saved training
+                if not model_path.exists():
+                    st.error(f"Model not found: {model_path}")
+                    st.stop()
+                agent = DQNAgent(env.obs_dim,DQNConfig())
+                agent.q.load_state_dict(torch.load(model_path, map_location="cpu"))
+                agent.q.eval()
+
+            while not (terminated or truncated):
+                if policy_name in ("PPO", "DQN"):
                     action = agent.act(obs, eps=0.0, action_mask=env.valid_actions())
-                    obs, reward, terminated, truncated, info = env.step(action)
-                    total_return += reward
-                    trajectory.append(env.pos)
-                    step_number += 1
+
+                elif policy_name == "Random":
+                    valid_actions = np.flatnonzero(env.valid_actions())
+                    action = int(np.random.choice(valid_actions))                  
+
+                obs, reward, terminated, truncated, info = env.step(action)
+                
+                total_return += reward
+                trajectory.append(env.pos)
+                step_number += 1
+
             figure, axis = plt.subplots(figsize=(6.5,5))
             plot_map(env, trajectory=trajectory, ax=axis)
-            axis.set_title(f"PPO | {info['outcome']} | "f"Steps: {len(trajectory) - 1}")
+            axis.set_title(f"{policy_name} | {info['outcome']} | "f"Steps: {len(trajectory) - 1}")
             map_placeholder.pyplot(figure, use_container_width=False)
             status_placeholder.write(f"Action: {action} | "f"Reward: {reward} | "f"Position: {env.pos}")
 

@@ -22,7 +22,7 @@ def sample_map_kwargs(rng, size, b0, b_max):
         p_boulder = rng.uniform(0.03, 0.20)
         p_crater = rng.uniform(0.02, 0.15)
 
-        if p_gravel + p_boulder + p_crater <= 0.70:
+        if p_gravel + p_boulder + p_crater <= 0.75:
             return {"n": size,"b0": b0,"b_max": b_max,"p_gravel": float(p_gravel),"p_boulder": float(p_boulder),"p_crater": float(p_crater)}
 
 

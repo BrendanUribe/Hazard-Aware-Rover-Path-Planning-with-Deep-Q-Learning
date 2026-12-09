@@ -23,13 +23,13 @@ class ReplayBuffer:
     def __init__(self, capacity: int):
         self.buf = deque(maxlen=capacity)
 
-    def push(self, s, a, r, s2, done):
-        self.buf.append((s, a, r, s2, done))
+    def push(self, s, a, r, s2, done, next_mask):
+        self.buf.append((s, a, r, s2, done, next_mask))
 
     def sample(self, batch_size: int):
-        s, a, r, s2, d = zip(*random.sample(self.buf, batch_size))
+        s, a, r, s2, d, masks = zip(*random.sample(self.buf, batch_size))
         return (torch.as_tensor(np.stack(s)), torch.as_tensor(a), torch.as_tensor(r, dtype=torch.float32),
-                torch.as_tensor(np.stack(s2)), torch.as_tensor(d, dtype=torch.float32))
+                torch.as_tensor(np.stack(s2)), torch.as_tensor(d, dtype=torch.float32), torch.as_tensor(np.stack(masks), dtype=torch.bool))
 
     def __len__(self):
         return len(self.buf)
@@ -66,24 +66,42 @@ class DQNAgent:
         return max(c.eps_end, c.eps_start - (c.eps_start - c.eps_end) * episode / c.eps_decay_episodes)
 
     @torch.no_grad()
-    def act(self, obs: np.ndarray, eps: float) -> int:
+    def act(self, obs: np.ndarray, eps: float, action_mask=None) -> int:
+        if action_mask is not None:
+            valid_actions = np.flatnonzero(action_mask)
+        else:
+            valid_actions = np.arange(self.n_actions)
         if random.random() < eps:
-            return random.randrange(self.n_actions)
-        return int(self.q(torch.as_tensor(obs, device=self.device).unsqueeze(0)).argmax(1))
+            return int(random.choice(valid_actions.tolist()))
+
+        q_values = self.q(torch.as_tensor(obs, device=self.device).unsqueeze(0)).squeeze(0)
+        if action_mask is not None:
+            mask = torch.as_tensor(action_mask,dtype=torch.bool,device=self.device)
+            q_values = q_values.masked_fill(~mask, -1e9)
+
+        return int(q_values.argmax().item())
+
 
     def update(self):
         c = self.cfg
         if len(self.buffer) < max(c.warmup, c.batch_size):
             return None
-        s, a, r, s2, d = (t.to(self.device) for t in self.buffer.sample(c.batch_size))
+        s, a, r, s2, d, next_masks = (t.to(self.device) for t in self.buffer.sample(c.batch_size))
         q_sa = self.q(s).gather(1, a.long().unsqueeze(1)).squeeze(1)
         with torch.no_grad():
+            q_online_next = self.q(s2)
+            q_target_next = self.target(s2)
+
+            q_online_next = q_online_next.masked_fill(~next_masks, -1e9)
+            q_target_next = q_target_next.masked_fill(~next_masks, -1e9)
+
             if c.double:
-                a_star = self.q(s2).argmax(1, keepdim=True)          # select with online net
-                q_next = self.target(s2).gather(1, a_star).squeeze(1)  # evaluate with target net
+                a_star = q_online_next.argmax(dim=1,keepdim=True)
+                q_next = q_target_next.gather(1,a_star,).squeeze(1)        
             else:
-                q_next = self.target(s2).max(1).values
+                q_next = q_target_next.max(dim=1).values
             y = r + c.gamma * (1.0 - d) * q_next
+            
         loss = F.smooth_l1_loss(q_sa, y)
         self.opt.zero_grad()
         loss.backward()
@@ -92,4 +110,4 @@ class DQNAgent:
         self.updates += 1
         if self.updates % c.target_sync == 0:
             self.target.load_state_dict(self.q.state_dict())
-        return float(loss)
+        return loss.item()
