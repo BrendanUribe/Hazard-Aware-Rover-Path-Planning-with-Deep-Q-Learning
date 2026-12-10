@@ -11,10 +11,10 @@ output_path = output_dir / "terrain_probability_comparison.png"
 
 CONFIGS = {
     "baseline":         {"p_gravel": 0.15, "p_boulder": 0.08, "p_crater": 0.06},
-    "more_gravel":      {"p_gravel": 0.30, "p_boulder": 0.08, "p_crater": 0.06},
+    "more_gravel":      {"p_gravel": 0.60, "p_boulder": 0.08, "p_crater": 0.06},
     "more_boulders":    {"p_gravel": 0.15, "p_boulder": 0.20, "p_crater": 0.06},
     "more_craters":     {"p_gravel": 0.15, "p_boulder": 0.08, "p_crater": 0.20},
-    "more_everything":  {"p_gravel": 0.20, "p_boulder": 0.20, "p_crater": 0.15},
+    "more_everything":  {"p_gravel": 0.55, "p_boulder": 0.20, "p_crater": 0.15},
 }
 
 def main():
